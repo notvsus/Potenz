@@ -379,6 +379,11 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Checkout release context
+        uses: actions/checkout@v6
+        with:
+          clean: "true"
+
       - name: Download tested firmware artifact
         uses: actions/download-artifact@v7
         with:
