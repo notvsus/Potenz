@@ -385,6 +385,8 @@ static GapConfig template_config = {
             .UUID_Type = UUID_TYPE_16,
             .Service_UUID_16 = HUMAN_INTERFACE_DEVICE_SERVICE_UUID,
         },
+    .mfg_data = {0x29, 0x0E, 'P', 'Z', 0x01},
+    .mfg_data_len = 5,
     .appearance_char = GAP_APPEARANCE_KEYBOARD,
     .bonding_mode = true,
     .pairing_method = GapPairingPinCodeVerifyYesNo,

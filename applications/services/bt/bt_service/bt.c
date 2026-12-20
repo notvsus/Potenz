@@ -282,6 +282,11 @@ static bool bt_on_gap_event_callback(GapEvent event, void* context) {
         message.data.battery_level = info.charge;
         furi_check(
             furi_message_queue_put(bt->message_queue, &message, FuriWaitForever) == FuriStatusOk);
+        message.type = BtMessageTypeUpdatePowerState;
+        message.data.power_state_charging = info.is_charging && info.charge < 100 &&
+                                            !furi_hal_power_is_charging_done();
+        furi_check(
+            furi_message_queue_put(bt->message_queue, &message, FuriWaitForever) == FuriStatusOk);
         ret = true;
     } else if(event.type == GapEventTypeDisconnected) {
         if(current_profile_is_serial && bt->rpc_session) {
@@ -409,6 +414,15 @@ void bt_close_rpc_connection(Bt* bt) {
     }
 }
 
+static void bt_sync_battery_state(Bt* bt) {
+    PowerInfo info;
+    power_get_info(bt->power, &info);
+    const bool charging = info.is_charging && info.charge < 100 &&
+                          !furi_hal_power_is_charging_done();
+    furi_hal_bt_update_battery_level(info.charge);
+    furi_hal_bt_update_power_state(charging);
+}
+
 static void bt_change_profile(Bt* bt, BtMessage* message) {
     if(furi_hal_bt_is_gatt_gap_supported()) {
         bt_settings_load(&bt->bt_settings);
@@ -425,6 +439,7 @@ static void bt_change_profile(Bt* bt, BtMessage* message) {
             bt);
         if(bt->current_profile) {
             FURI_LOG_I(TAG, "Bt App started");
+            bt_sync_battery_state(bt);
             if(bt->bt_settings.enabled) {
                 furi_hal_bt_start_advertising();
             }
@@ -493,6 +508,8 @@ static void bt_start_application(Bt* bt) {
         if(!bt->current_profile) {
             FURI_LOG_E(TAG, "BLE App start failed");
             bt->status = BtStatusUnavailable;
+        } else {
+            bt_sync_battery_state(bt);
         }
     }
 }

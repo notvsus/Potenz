@@ -5,6 +5,7 @@
 #include <furi_hal.h>
 
 #include <gui/canvas.h>
+#include <gui/potenz_ui.h>
 #include <gui/icon_i.h>
 #include <gui/icon_animation_i.h>
 
@@ -38,7 +39,15 @@ void elements_progress_bar(Canvas* canvas, int32_t x, int32_t y, size_t width, f
     canvas_set_color(canvas, ColorBlack);
     canvas_draw_rframe(canvas, x, y, width, height, 3);
 
-    canvas_draw_box(canvas, x + 1, y + 1, progress_width, height - 2);
+    if(progress_width > 0) {
+        canvas_draw_rbox(canvas, x + 1, y + 1, progress_width, height - 2, 2);
+        if(progress_width > 5 && progress < 1.0f) {
+            const int32_t stripe = x + 2 + (potenz_ui_frame() % ((int32_t)progress_width - 2));
+            canvas_set_color(canvas, ColorWhite);
+            canvas_draw_line(canvas, stripe, y + 2, stripe, y + height - 3);
+            canvas_set_color(canvas, ColorBlack);
+        }
+    }
 }
 
 void elements_progress_bar_with_text(
@@ -59,7 +68,9 @@ void elements_progress_bar_with_text(
     canvas_set_color(canvas, ColorBlack);
     canvas_draw_rframe(canvas, x, y, width, height, 3);
 
-    canvas_draw_box(canvas, x + 1, y + 1, progress_width, height - 2);
+    if(progress_width > 0) {
+        canvas_draw_rbox(canvas, x + 1, y + 1, progress_width, height - 2, 2);
+    }
 
     canvas_set_color(canvas, ColorXOR);
     canvas_set_font(canvas, FontSecondary);
@@ -88,7 +99,7 @@ void elements_scrollbar_pos(
     // Position block
     if(total) {
         float block_h = ((float)height) / total;
-        canvas_draw_box(canvas, x - 3, y + (block_h * pos), 3, MAX(block_h, 1));
+        canvas_draw_rbox(canvas, x - 3, y + (block_h * pos), 3, MAX(block_h, 1), 1);
     }
 }
 
@@ -111,22 +122,17 @@ void elements_scrollbar(Canvas* canvas, size_t pos, size_t total) {
     // Position block
     if(total) {
         float block_h = ((float)height) / total;
-        canvas_draw_box(canvas, width - 3, block_h * pos, 3, MAX(block_h, 1));
+        canvas_draw_rbox(canvas, width - 3, block_h * pos, 3, MAX(block_h, 1), 1);
     }
 }
 
 void elements_frame(Canvas* canvas, int32_t x, int32_t y, size_t width, size_t height) {
     furi_check(canvas);
-
-    canvas_draw_line(canvas, x + 2, y, x + width - 2, y);
-    canvas_draw_line(canvas, x + 1, y + height - 1, x + width, y + height - 1);
-    canvas_draw_line(canvas, x + 2, y + height, x + width - 1, y + height);
-
-    canvas_draw_line(canvas, x, y + 2, x, y + height - 2);
-    canvas_draw_line(canvas, x + width - 1, y + 1, x + width - 1, y + height - 2);
-    canvas_draw_line(canvas, x + width, y + 2, x + width, y + height - 2);
-
-    canvas_draw_dot(canvas, x + 1, y + 1);
+    canvas_draw_rframe(canvas, x, y, width, height + 1, 3);
+    if(width > 8 && height > 8) {
+        canvas_draw_line(canvas, x + 3, y + 2, x + 8, y + 2);
+        canvas_draw_line(canvas, x + width - 9, y + height - 2, x + width - 4, y + height - 2);
+    }
 }
 
 void elements_button_left(Canvas* canvas, const char* str) {

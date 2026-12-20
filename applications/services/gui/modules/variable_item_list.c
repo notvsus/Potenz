@@ -1,12 +1,14 @@
 #include "variable_item_list.h"
 #include <gui/elements.h>
+#include <gui/potenz_ui.h>
 #include <gui/canvas.h>
 #include <furi.h>
 #include <assets_icons.h>
 #include <m-array.h>
 #include <stdint.h>
 
-#define SCROLL_INTERVAL (333)
+#define SCROLL_INTERVAL      POTENZ_UI_FRAME_MS
+#define SCROLL_FRAME_DIVIDER (4)
 
 struct VariableItem {
     const char* label;
@@ -35,6 +37,7 @@ typedef struct {
     uint8_t window_position;
     size_t scroll_counter;
     bool locked_message_visible;
+    uint8_t animation_frame;
 } VariableItemListModel;
 
 static void variable_item_list_process_up(VariableItemList* variable_item_list);
@@ -69,7 +72,8 @@ static void variable_item_list_draw_callback(Canvas* canvas, void* _model) {
 
             if(position == model->position) {
                 canvas_set_color(canvas, ColorBlack);
-                elements_slightly_rounded_box(canvas, 0, item_y + 1, item_width, item_height - 2);
+                potenz_ui_draw_focus(
+                    canvas, 0, item_y + 1, item_width, item_height - 2, model->animation_frame);
                 canvas_set_color(canvas, ColorWhite);
                 scroll_counter = model->scroll_counter;
                 if(scroll_counter < 1) {
@@ -106,7 +110,11 @@ static void variable_item_list_draw_callback(Canvas* canvas, void* _model) {
                 canvas_draw_icon(canvas, 110, item_text_y - 8, &I_Lock_7x8);
             } else {
                 if(item->current_value_index > 0) {
-                    canvas_draw_str(canvas, temp_x_default, item_text_y, "<");
+                    canvas_draw_str(
+                        canvas,
+                        temp_x_default - ((model->animation_frame & 4) ? 1 : 0),
+                        item_text_y,
+                        "<");
                 }
 
                 elements_scrollable_text_line_str(
@@ -120,7 +128,8 @@ static void variable_item_list_draw_callback(Canvas* canvas, void* _model) {
                     true);
 
                 if(item->current_value_index < (item->values_count - 1)) {
-                    canvas_draw_str(canvas, 115, item_text_y, ">");
+                    canvas_draw_str(
+                        canvas, 115 + ((model->animation_frame & 4) ? 1 : 0), item_text_y, ">");
                 }
             }
         }
@@ -383,7 +392,12 @@ static void variable_item_list_scroll_timer_callback(void* context) {
     with_view_model(
         variable_item_list->view,
         VariableItemListModel * model,
-        { model->scroll_counter++; },
+        {
+            model->animation_frame++;
+            if((model->animation_frame % SCROLL_FRAME_DIVIDER) == 0) {
+                model->scroll_counter++;
+            }
+        },
         true);
 }
 

@@ -80,18 +80,14 @@ static void gui_redraw_status_bar(Gui* gui, bool need_attention) {
     canvas_frame_set(
         gui->canvas, GUI_STATUS_BAR_X, GUI_STATUS_BAR_Y, GUI_DISPLAY_WIDTH, GUI_STATUS_BAR_HEIGHT);
 
-    /* for support black theme - paint white area and
-     * draw icon with transparent white color
-     */
+    /* Potenz status rail: a quiet centre wordmark and one clean separator. */
     canvas_set_color(gui->canvas, ColorWhite);
-    canvas_draw_box(gui->canvas, 1, 1, 9, 7);
-    canvas_draw_box(gui->canvas, 7, 3, 58, 6);
-    canvas_draw_box(gui->canvas, 61, 1, 32, 7);
-    canvas_draw_box(gui->canvas, 89, 3, 38, 6);
+    canvas_draw_box(gui->canvas, 0, 0, GUI_DISPLAY_WIDTH, GUI_STATUS_BAR_HEIGHT);
     canvas_set_color(gui->canvas, ColorBlack);
-    canvas_set_bitmap_mode(gui->canvas, 1);
-    canvas_draw_icon(gui->canvas, 0, 0, &I_Background_128x11);
-    canvas_set_bitmap_mode(gui->canvas, 0);
+    canvas_draw_line(gui->canvas, 0, 12, GUI_DISPLAY_WIDTH - 1, 12);
+    canvas_draw_box(gui->canvas, 0, 11, 18, 2);
+    canvas_set_font(gui->canvas, FontSecondary);
+    canvas_draw_str_aligned(gui->canvas, 64, 8, AlignCenter, AlignBottom, "POTENZ");
 
     // Right side
     uint8_t x = GUI_DISPLAY_WIDTH - 1;
@@ -132,19 +128,7 @@ static void gui_redraw_status_bar(Gui* gui, bool need_attention) {
             GUI_STATUS_BAR_HEIGHT);
         canvas_set_color(gui->canvas, ColorBlack);
         canvas_draw_rframe(
-            gui->canvas, 0, 0, canvas_width(gui->canvas), canvas_height(gui->canvas), 1);
-        canvas_draw_line(
-            gui->canvas,
-            canvas_width(gui->canvas) - 2,
-            1,
-            canvas_width(gui->canvas) - 2,
-            canvas_height(gui->canvas) - 2);
-        canvas_draw_line(
-            gui->canvas,
-            1,
-            canvas_height(gui->canvas) - 2,
-            canvas_width(gui->canvas) - 2,
-            canvas_height(gui->canvas) - 2);
+            gui->canvas, 0, 0, canvas_width(gui->canvas), canvas_height(gui->canvas) - 1, 2);
     }
 
     // Left side
@@ -201,19 +185,7 @@ static void gui_redraw_status_bar(Gui* gui, bool need_attention) {
     if(left_used) {
         canvas_frame_set(gui->canvas, 0, 0, left_used + 3, GUI_STATUS_BAR_HEIGHT);
         canvas_draw_rframe(
-            gui->canvas, 0, 0, canvas_width(gui->canvas), canvas_height(gui->canvas), 1);
-        canvas_draw_line(
-            gui->canvas,
-            canvas_width(gui->canvas) - 2,
-            1,
-            canvas_width(gui->canvas) - 2,
-            canvas_height(gui->canvas) - 2);
-        canvas_draw_line(
-            gui->canvas,
-            1,
-            canvas_height(gui->canvas) - 2,
-            canvas_width(gui->canvas) - 2,
-            canvas_height(gui->canvas) - 2);
+            gui->canvas, 0, 0, canvas_width(gui->canvas), canvas_height(gui->canvas) - 1, 2);
     }
 }
 

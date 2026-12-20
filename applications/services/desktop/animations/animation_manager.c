@@ -640,3 +640,12 @@ static void animation_manager_switch_to_animation_view(AnimationManager* animati
     animation_manager->one_shot_view = NULL;
     animation_storage_free_storage_animation(&animation_manager->levelup_animation);
 }
+
+void animation_manager_set_battery_state(
+    AnimationManager* animation_manager,
+    uint8_t battery_pct,
+    bool charging) {
+    furi_assert(animation_manager);
+    bubble_animation_view_set_battery_state(
+        animation_manager->animation_view, battery_pct, charging);
+}

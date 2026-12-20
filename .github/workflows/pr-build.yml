@@ -28,11 +28,12 @@
 # no write access and works for fork PRs (whose token here is read-only). The same report
 # is always written to the Actions job summary regardless.
 
-name: Build & analyze
+name: Potenz Build & Verify
 
 on:
   push:
-    branches: [dev] # dev builds (active once this workflow is merged to dev)
+    branches: [dev]
+    tags: ['potenz-v*']
   pull_request:
   workflow_dispatch: # manual "Run workflow" button (appears once this is on the default branch)
 
@@ -84,14 +85,19 @@ jobs:
           # rather than only replacing '/' for artifact names.
           SAFE_REF="$(printf '%s' "$REF" | tr -c 'A-Za-z0-9._-' '-')"
           echo "sha8=$SHORT"                >> "$GITHUB_OUTPUT"
+          if [[ "$REF_NAME" == potenz-v* ]]; then
+            echo "version=${REF_NAME#potenz-}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=$SHORT" >> "$GITHUB_OUTPUT"
+          fi
           echo "ref=$SAFE_REF"              >> "$GITHUB_OUTPUT"
           echo "dist=${SAFE_REF}-${SHORT}"  >> "$GITHUB_OUTPUT"
 
-      - name: Build firmware (minimal / clean)
+      - name: Build Potenz firmware + applications
         id: build
         shell: bash
         env:
-          DIST_SUFFIX: ${{ steps.vars.outputs.sha8 }}
+          DIST_SUFFIX: ${{ steps.vars.outputs.version }}
         run: |
           find applications/main/extra_resources/resources/apps/ -mindepth 1 -maxdepth 1 ! -name Scripts -exec rm -rf {} + || true
           ./fbt COMPACT=1 DEBUG=0 FBT_NO_SYNC="${FBT_NO_SYNC}" updater_package
@@ -100,7 +106,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v7
         with:
-          name: unleashed-fw-${{ steps.vars.outputs.dist }}
+          name: potenz-fw-${{ steps.vars.outputs.dist }}
           path: dist/f7-C/*
           retention-days: 14
           if-no-files-found: error
@@ -241,7 +247,7 @@ jobs:
             echo "## 🤖 Build & analyze — \`$REF\` @ \`$SHA8\`"
             echo ""
             if [ "$BUILD_OUTCOME" = "success" ]; then
-              echo "✅ **Firmware built** — artifact \`unleashed-fw-$DIST\` ([run]($RUN_URL))"
+              echo "✅ **Firmware built** — artifact \`potenz-fw-$DIST\` ([run]($RUN_URL))"
             else
               echo "❌ **Firmware build failed** — see the [run log]($RUN_URL)"
             fi
@@ -324,7 +330,7 @@ jobs:
       - name: Upload unit test firmware artifact
         uses: actions/upload-artifact@v7
         with:
-          name: unleashed-unit-tests-${{ steps.vars.outputs.dist }}
+          name: potenz-unit-tests-${{ steps.vars.outputs.dist }}
           path: dist/f7-C/*
           retention-days: 14
           if-no-files-found: error
@@ -339,7 +345,7 @@ jobs:
           DIST: ${{ steps.vars.outputs.dist }}
         run: |
           if [ "$OUTCOME" = "success" ]; then
-            echo "✅ **Unit test firmware built** — artifact \`unleashed-unit-tests-$DIST\`. Flash it and run \`unit_tests\` over the CLI; CI cannot run the tests itself." >> "$GITHUB_STEP_SUMMARY"
+            echo "✅ **Unit test firmware built** — artifact \`potenz-unit-tests-$DIST\`. Flash it and run \`unit_tests\` over the CLI; CI cannot run the tests itself." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "❌ **Unit test firmware build failed** — \`FIRMWARE_APP_SET=unit_tests\` no longer builds. See the log above." >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -354,7 +360,56 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
         with:
-          sparse-checkout: .github/scripts
+          sparse-checkout: |
+            .github/scripts
+            scripts/potenz_telemetry.py
 
       - name: Run unit tests
         run: python3 -m unittest discover -s .github/scripts -v
+
+  # Tags named potenz-v* turn the exact public CI build into permanent release assets.
+  # No third-party release credentials or private runner repository are involved.
+  release:
+    name: Publish Potenz release
+    if: startsWith(github.ref, 'refs/tags/potenz-v')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download tested firmware artifact
+        uses: actions/download-artifact@v7
+        with:
+          pattern: potenz-fw-*
+          path: release
+          merge-multiple: true
+
+      - name: Package release assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          mkdir -p dist_release
+          UPDATE_DIR="$(find release -mindepth 1 -maxdepth 1 -type d -name 'f7-update-*' -print -quit)"
+          test -n "$UPDATE_DIR"
+          tar -C "$(dirname "$UPDATE_DIR")" -czf "dist_release/${TAG}-update.tar.gz" "$(basename "$UPDATE_DIR")"
+          test -f "$UPDATE_DIR/firmware.dfu"
+          cp "$UPDATE_DIR/firmware.dfu" "dist_release/${TAG}-firmware.dfu"
+          SDK="$(find release -mindepth 1 -maxdepth 1 -type f -name 'flipper-z-f7-sdk-*.zip' -print -quit)"
+          test -n "$SDK"
+          cp "$SDK" "dist_release/${TAG}-sdk.zip"
+          (
+            cd dist_release
+            sha256sum ./* > SHA256SUMS
+          )
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist_release/* --clobber
+          else
+            gh release create "$TAG" dist_release/* \
+              --title "Potenz ${TAG#potenz-v}" \
+              --generate-notes \
+              --latest
+          fi

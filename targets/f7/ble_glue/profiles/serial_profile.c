@@ -53,6 +53,9 @@ static const GapConfig serial_template_config = {
             .UUID_Type = UUID_TYPE_16,
             .Service_UUID_16 = 0x3080,
         },
+    /* Flipper Devices company ID, Potenz magic and telemetry format v1. */
+    .mfg_data = {0x29, 0x0E, 'P', 'Z', 0x01},
+    .mfg_data_len = 5,
     .appearance_char = 0x8600,
     .bonding_mode = true,
     .pairing_method = GapPairingPinCodeShow,

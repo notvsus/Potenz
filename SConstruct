@@ -8,6 +8,7 @@
 
 import os
 from fbt.util import open_browser_action
+from SCons.Subst import Literal
 
 DefaultEnvironment(tools=[])
 
@@ -73,12 +74,16 @@ if GetOption("fullenv") or any(
     ]
     dist_radio_arguments = [
         "--radio",
-        "${ROOT_DIR.abspath}/${COPRO_STACK_BIN_DIR}/${COPRO_STACK_BIN}",
+        Literal(
+            distenv.subst(
+                "${ROOT_DIR.abspath}/${COPRO_STACK_BIN_DIR}/${COPRO_STACK_BIN}"
+            )
+        ),
         "--radiotype",
         "${COPRO_STACK_TYPE}",
         "${COPRO_DISCLAIMER}",
         "--obdata",
-        "${ROOT_DIR.abspath}/${COPRO_OB_DATA}",
+        Literal(distenv.subst("${ROOT_DIR.abspath}/${COPRO_OB_DATA}")),
         "--stackversion",
         "${COPRO_CUBE_VERSION}",
     ]

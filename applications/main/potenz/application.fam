@@ -1,0 +1,18 @@
+App(
+    appid="potenz",
+    name="Potenz",
+    apptype=FlipperAppType.APP,
+    entry_point="potenz_app",
+    requires=[
+        "gui",
+        "power",
+        "loader",
+        "dialogs",
+        "storage",
+        "bt",
+    ],
+    icon="A_Plugins_14",
+    order=5,
+    stack_size=4 * 1024,
+    fap_category="Tools",
+)

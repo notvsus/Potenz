@@ -46,6 +46,11 @@ void bubble_animation_view_set_interact_callback(
  * @view                    bubble animation view instance
  * @new_bubble_animation    new animation to set
  */
+void bubble_animation_view_set_battery_state(
+    BubbleAnimationView* view,
+    uint8_t battery_pct,
+    bool charging);
+
 void bubble_animation_view_set_animation(
     BubbleAnimationView* view,
     const BubbleAnimation* new_bubble_animation);

@@ -1,7 +1,7 @@
 App(
     appid="accessor",
     name="Accessor",
-    apptype=FlipperAppType.DEBUG,
+    apptype=FlipperAppType.EXTERNAL,
     targets=["f7"],
     entry_point="accessor_app",
     requires=["gui"],

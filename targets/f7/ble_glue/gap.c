@@ -24,7 +24,7 @@ typedef struct {
     uint8_t adv_svc_uuid_len;
     uint8_t adv_svc_uuid[20];
     uint8_t mfg_data_len;
-    uint8_t mfg_data[23];
+    uint8_t mfg_data[31];
     char* adv_name;
 } GapSvc;
 
@@ -42,16 +42,31 @@ typedef struct {
     bool enable_adv;
     bool is_secure;
     uint8_t negotiation_round;
+    uint8_t battery_level;
+    bool battery_charging;
+    bool stopping;
 } Gap;
 
 typedef enum {
     GapCommandAdvFast,
     GapCommandAdvLowPower,
     GapCommandAdvStop,
+    GapCommandUpdateBatteryLevel,
+    GapCommandUpdatePowerState,
     GapCommandKillThread,
+} GapCommandType;
+
+typedef struct {
+    GapCommandType type;
+    union {
+        uint8_t battery_level;
+        bool charging;
+    } data;
 } GapCommand;
 
 static Gap* gap = NULL;
+/* Serializes external telemetry producers with complete instance teardown. */
+static FuriMutex* gap_lifecycle_mutex = NULL;
 
 static void gap_advertise_start(GapState new_state);
 static int32_t gap_app(void* context);
@@ -320,12 +335,33 @@ static void set_advertisment_service_uid(uint8_t* uid, uint8_t uid_len) {
     gap->service.adv_svc_uuid_len += uid_len;
 }
 
-static void set_manufacturer_data(uint8_t* mfg_data, uint8_t mfg_data_len) {
-    furi_check(mfg_data_len <= sizeof(gap->service.mfg_data) - 2);
-    gap->service.mfg_data[0] = mfg_data_len + 1;
+/* Rebuild one complete manufacturer AD element. The ST HCI wrapper copies all
+ * 31 bytes, so the destination is always fully initialized even when shorter. */
+static void gap_rebuild_manufacturer_data(void) {
+    const size_t base_len = gap->config->mfg_data_len;
+    furi_check(base_len <= sizeof(gap->config->mfg_data));
+    furi_check(base_len == 0 || base_len >= 2); // company ID is mandatory
+    furi_check(base_len + 4 <= sizeof(gap->service.mfg_data));
+
+    memset(gap->service.mfg_data, 0, sizeof(gap->service.mfg_data));
+    gap->service.mfg_data_len = 0;
+    if(base_len == 0) return;
+
+    gap->service.mfg_data[0] = base_len + 3;
     gap->service.mfg_data[1] = AD_TYPE_MANUFACTURER_SPECIFIC_DATA;
-    memcpy(&gap->service.mfg_data[gap->service.mfg_data_len], mfg_data, mfg_data_len);
-    gap->service.mfg_data_len += mfg_data_len;
+    memcpy(&gap->service.mfg_data[2], gap->config->mfg_data, base_len);
+    gap->service.mfg_data[2 + base_len] = gap->battery_level;
+    gap->service.mfg_data[3 + base_len] = gap->battery_charging ? 1 : 0;
+    gap->service.mfg_data_len = base_len + 4;
+}
+
+static void gap_push_scan_response(void) {
+    if(gap->service.mfg_data_len == 0) return;
+    const tBleStatus status =
+        hci_le_set_scan_response_data(gap->service.mfg_data_len, gap->service.mfg_data);
+    if(status != BLE_STATUS_SUCCESS) {
+        FURI_LOG_E(TAG, "Scan response update failed %d", status);
+    }
 }
 
 static void gap_init_svc(Gap* gap, const GapRootSecurityKeys* root_keys) {
@@ -450,9 +486,8 @@ static void gap_advertise_start(GapState new_state) {
         }
     }
 
-    if(gap->service.mfg_data_len > 0) {
-        hci_le_set_scan_response_data(gap->service.mfg_data_len, gap->service.mfg_data);
-    }
+    gap_rebuild_manufacturer_data();
+    gap_push_scan_response();
 
     // Configure advertising
     status = aci_gap_set_discoverable(
@@ -503,13 +538,43 @@ static void gap_advertise_stop(void) {
     gap->on_event_cb(event, gap->context);
 }
 
+void gap_update_battery_level(uint8_t battery_level) {
+    if(!gap_lifecycle_mutex) return;
+    furi_check(furi_mutex_acquire(gap_lifecycle_mutex, FuriWaitForever) == FuriStatusOk);
+    if(gap && gap->command_queue && !gap->stopping) {
+        GapCommand command = {
+            .type = GapCommandUpdateBatteryLevel,
+            .data.battery_level = battery_level > 100 ? 100 : battery_level,
+        };
+        if(furi_message_queue_put(gap->command_queue, &command, 0) != FuriStatusOk) {
+            FURI_LOG_W(TAG, "Battery telemetry queue full");
+        }
+    }
+    furi_check(furi_mutex_release(gap_lifecycle_mutex) == FuriStatusOk);
+}
+
+void gap_update_power_state(bool charging) {
+    if(!gap_lifecycle_mutex) return;
+    furi_check(furi_mutex_acquire(gap_lifecycle_mutex, FuriWaitForever) == FuriStatusOk);
+    if(gap && gap->command_queue && !gap->stopping) {
+        GapCommand command = {
+            .type = GapCommandUpdatePowerState,
+            .data.charging = charging,
+        };
+        if(furi_message_queue_put(gap->command_queue, &command, 0) != FuriStatusOk) {
+            FURI_LOG_W(TAG, "Power telemetry queue full");
+        }
+    }
+    furi_check(furi_mutex_release(gap_lifecycle_mutex) == FuriStatusOk);
+}
+
 void gap_start_advertising(void) {
     furi_check(furi_mutex_acquire(gap->state_mutex, FuriWaitForever) == FuriStatusOk);
     if(gap->state == GapStateIdle) {
         gap->state = GapStateStartingAdv;
         FURI_LOG_I(TAG, "Start advertising");
         gap->enable_adv = true;
-        GapCommand command = GapCommandAdvFast;
+        GapCommand command = {.type = GapCommandAdvFast};
         furi_check(furi_message_queue_put(gap->command_queue, &command, 0) == FuriStatusOk);
     }
     furi_check(furi_mutex_release(gap->state_mutex) == FuriStatusOk);
@@ -520,7 +585,7 @@ void gap_stop_advertising(void) {
     if(gap->state > GapStateIdle) {
         FURI_LOG_I(TAG, "Stop advertising");
         gap->enable_adv = false;
-        GapCommand command = GapCommandAdvStop;
+        GapCommand command = {.type = GapCommandAdvStop};
         furi_check(furi_message_queue_put(gap->command_queue, &command, 0) == FuriStatusOk);
     }
     furi_check(furi_mutex_release(gap->state_mutex) == FuriStatusOk);
@@ -528,7 +593,7 @@ void gap_stop_advertising(void) {
 
 static void gap_advertise_timer_callback(void* context) {
     UNUSED(context);
-    GapCommand command = GapCommandAdvLowPower;
+    GapCommand command = {.type = GapCommandAdvLowPower};
     furi_check(furi_message_queue_put(gap->command_queue, &command, 0) == FuriStatusOk);
 }
 
@@ -542,8 +607,11 @@ bool gap_init(
     }
 
     furi_check(gap == NULL);
+    if(!gap_lifecycle_mutex) {
+        gap_lifecycle_mutex = furi_mutex_alloc(FuriMutexTypeNormal);
+    }
 
-    gap = malloc(sizeof(Gap));
+    gap = calloc(1, sizeof(Gap));
     gap->config = config;
     // Create advertising timer
     gap->advertise_timer = furi_timer_alloc(gap_advertise_timer_callback, FuriTimerTypeOnce, NULL);
@@ -568,11 +636,7 @@ bool gap_init(
     gap->is_secure = false;
     gap->negotiation_round = 0;
 
-    if(gap->config->mfg_data_len > 0) {
-        // Offset by 2 for length + AD_TYPE_MANUFACTURER_SPECIFIC_DATA
-        gap->service.mfg_data_len = 2;
-        set_manufacturer_data(gap->config->mfg_data, gap->config->mfg_data_len);
-    }
+    gap_rebuild_manufacturer_data();
 
     gap->service.adv_svc_uuid_len = 1;
     if(gap->config->adv_service.UUID_Type == UUID_TYPE_16) {
@@ -608,27 +672,35 @@ GapState gap_get_state(void) {
 }
 
 void gap_thread_stop(void) {
+    if(!gap_lifecycle_mutex) return;
+    furi_check(furi_mutex_acquire(gap_lifecycle_mutex, FuriWaitForever) == FuriStatusOk);
     if(gap) {
-        furi_check(furi_mutex_acquire(gap->state_mutex, FuriWaitForever) == FuriStatusOk);
-        gap->enable_adv = false;
-        GapCommand command = GapCommandKillThread;
-        furi_message_queue_put(gap->command_queue, &command, FuriWaitForever);
-        furi_check(furi_mutex_release(gap->state_mutex) == FuriStatusOk);
-        furi_thread_join(gap->thread);
-        furi_thread_free(gap->thread);
-        gap->thread = NULL;
-        // Free resources
-        furi_mutex_free(gap->state_mutex);
-        gap->state_mutex = NULL;
-        furi_message_queue_free(gap->command_queue);
-        gap->command_queue = NULL;
-        furi_timer_free(gap->advertise_timer);
-        gap->advertise_timer = NULL;
+        Gap* instance = gap;
+        furi_check(furi_mutex_acquire(instance->state_mutex, FuriWaitForever) == FuriStatusOk);
+        instance->stopping = true;
+        instance->enable_adv = false;
+        GapCommand command = {.type = GapCommandKillThread};
+        furi_check(
+            furi_message_queue_put(instance->command_queue, &command, FuriWaitForever) ==
+            FuriStatusOk);
+        furi_check(furi_mutex_release(instance->state_mutex) == FuriStatusOk);
 
-        ble_event_dispatcher_reset();
-        free(gap);
+        furi_thread_join(instance->thread);
+        furi_thread_free(instance->thread);
+        instance->thread = NULL;
+
+        /* Stop the timer before destroying its queue, then exclude new producers. */
+        furi_timer_free(instance->advertise_timer);
+        instance->advertise_timer = NULL;
         gap = NULL;
+        furi_message_queue_free(instance->command_queue);
+        instance->command_queue = NULL;
+        furi_mutex_free(instance->state_mutex);
+        instance->state_mutex = NULL;
+        ble_event_dispatcher_reset();
+        free(instance);
     }
+    furi_check(furi_mutex_release(gap_lifecycle_mutex) == FuriStatusOk);
 }
 
 static int32_t gap_app(void* context) {
@@ -641,15 +713,31 @@ static int32_t gap_app(void* context) {
             continue;
         }
         furi_check(furi_mutex_acquire(gap->state_mutex, FuriWaitForever) == FuriStatusOk);
-        if(command == GapCommandKillThread) {
+        if(command.type == GapCommandKillThread) {
+            furi_check(furi_mutex_release(gap->state_mutex) == FuriStatusOk);
             break;
         }
-        if(command == GapCommandAdvFast) {
+        if(command.type == GapCommandAdvFast) {
             gap_advertise_start(GapStateAdvFast);
-        } else if(command == GapCommandAdvLowPower) {
+        } else if(command.type == GapCommandAdvLowPower) {
             gap_advertise_start(GapStateAdvLowPower);
-        } else if(command == GapCommandAdvStop) {
+        } else if(command.type == GapCommandAdvStop) {
             gap_advertise_stop();
+        } else if(
+            command.type == GapCommandUpdateBatteryLevel ||
+            command.type == GapCommandUpdatePowerState) {
+            bool changed = false;
+            if(command.type == GapCommandUpdateBatteryLevel) {
+                changed = gap->battery_level != command.data.battery_level;
+                gap->battery_level = command.data.battery_level;
+            } else {
+                changed = gap->battery_charging != command.data.charging;
+                gap->battery_charging = command.data.charging;
+            }
+            gap_rebuild_manufacturer_data();
+            if(changed && (gap->state == GapStateAdvFast || gap->state == GapStateAdvLowPower)) {
+                gap_push_scan_response();
+            }
         }
         furi_check(furi_mutex_release(gap->state_mutex) == FuriStatusOk);
     }

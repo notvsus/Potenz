@@ -2,6 +2,7 @@
 
 #include <assets_icons.h>
 #include <gui/elements.h>
+#include <gui/potenz_ui.h>
 #include <furi.h>
 #include <m-array.h>
 
@@ -9,6 +10,7 @@ struct Submenu {
     View* view;
 
     FuriTimer* locked_timer;
+    FuriTimer* animation_timer;
 };
 
 typedef struct {
@@ -73,6 +75,8 @@ typedef struct {
 
     bool locked_message_visible;
     bool is_vertical;
+    uint8_t animation_frame;
+    uint8_t transition;
 } SubmenuModel;
 
 static void submenu_process_up(Submenu* submenu);
@@ -95,6 +99,8 @@ static void submenu_view_draw_callback(Canvas* canvas, void* _model) {
     if(!furi_string_empty(model->header)) {
         canvas_set_font(canvas, FontPrimary);
         canvas_draw_str(canvas, 4, 11, furi_string_get_cstr(model->header));
+        canvas_draw_line(canvas, 3, 14, item_width - 2, 14);
+        potenz_ui_draw_activity_dots(canvas, item_width - 14, 7, model->animation_frame);
     }
 
     canvas_set_font(canvas, FontSecondary);
@@ -111,12 +117,13 @@ static void submenu_view_draw_callback(Canvas* canvas, void* _model) {
         if(item_position < items_on_screen) {
             if(position == model->position) {
                 canvas_set_color(canvas, ColorBlack);
-                elements_slightly_rounded_box(
+                potenz_ui_draw_focus(
                     canvas,
                     0,
                     y_offset + (item_position * item_height) + 1,
                     item_width,
-                    item_height - 2);
+                    item_height - 2,
+                    model->animation_frame);
                 canvas_set_color(canvas, ColorWhite);
             } else {
                 canvas_set_color(canvas, ColorBlack);
@@ -131,13 +138,25 @@ static void submenu_view_draw_callback(Canvas* canvas, void* _model) {
             }
 
             FuriString* disp_str = furi_string_alloc_set(SubmenuItemArray_cref(it)->label);
-            elements_string_fit_width(canvas, disp_str, item_width - (is_locked ? 21 : 11));
+            elements_string_fit_width(
+                canvas,
+                disp_str,
+                item_width - (is_locked ? 21 : (position == model->position ? 20 : 11)));
 
             canvas_draw_str(
                 canvas,
-                6,
+                position == model->position ? 6 + (8 - model->transition) / 2 : 6,
                 y_offset + (item_position * item_height) + item_height - 4,
                 furi_string_get_cstr(disp_str));
+
+            if(position == model->position && !is_locked) {
+                const int32_t arrow_x = item_width - 7 + ((model->animation_frame & 4) ? 1 : 0);
+                canvas_draw_str(
+                    canvas,
+                    arrow_x,
+                    y_offset + (item_position * item_height) + item_height - 4,
+                    ">");
+            }
 
             furi_string_free(disp_str);
         }
@@ -218,6 +237,28 @@ static bool submenu_view_input_callback(InputEvent* event, void* context) {
     return consumed;
 }
 
+static void submenu_animation_timer_callback(void* context) {
+    Submenu* submenu = context;
+    with_view_model(
+        submenu->view,
+        SubmenuModel * model,
+        {
+            model->animation_frame++;
+            if(model->transition < 8) model->transition++;
+        },
+        true);
+}
+
+static void submenu_enter_callback(void* context) {
+    Submenu* submenu = context;
+    furi_timer_start(submenu->animation_timer, furi_ms_to_ticks(POTENZ_UI_FRAME_MS));
+}
+
+static void submenu_exit_callback(void* context) {
+    Submenu* submenu = context;
+    furi_timer_stop(submenu->animation_timer);
+}
+
 void submenu_timer_callback(void* context) {
     furi_assert(context);
     Submenu* submenu = context;
@@ -233,7 +274,11 @@ Submenu* submenu_alloc(void) {
     view_allocate_model(submenu->view, ViewModelTypeLocking, sizeof(SubmenuModel));
     view_set_draw_callback(submenu->view, submenu_view_draw_callback);
     view_set_input_callback(submenu->view, submenu_view_input_callback);
+    view_set_enter_callback(submenu->view, submenu_enter_callback);
+    view_set_exit_callback(submenu->view, submenu_exit_callback);
 
+    submenu->animation_timer =
+        furi_timer_alloc(submenu_animation_timer_callback, FuriTimerTypePeriodic, submenu);
     submenu->locked_timer = furi_timer_alloc(submenu_timer_callback, FuriTimerTypeOnce, submenu);
 
     with_view_model(
@@ -243,6 +288,7 @@ Submenu* submenu_alloc(void) {
             SubmenuItemArray_init(model->items);
             model->position = 0;
             model->window_position = 0;
+            model->transition = 8;
             model->header = furi_string_alloc();
         },
         true);
@@ -253,6 +299,8 @@ Submenu* submenu_alloc(void) {
 void submenu_free(Submenu* submenu) {
     furi_check(submenu);
 
+    furi_timer_free(submenu->animation_timer);
+    furi_timer_free(submenu->locked_timer);
     with_view_model(
         submenu->view,
         SubmenuModel * model,
@@ -260,9 +308,7 @@ void submenu_free(Submenu* submenu) {
             furi_string_free(model->header);
             SubmenuItemArray_clear(model->items);
         },
-        true);
-    furi_timer_stop(submenu->locked_timer);
-    furi_timer_free(submenu->locked_timer);
+        false);
     view_free(submenu->view);
     free(submenu);
 }
@@ -475,6 +521,7 @@ void submenu_process_up(Submenu* submenu) {
                     model->window_position = model->position - (items_on_screen - 1);
                 }
             }
+            model->transition = 0;
         },
         true);
 }
@@ -497,6 +544,7 @@ void submenu_process_down(Submenu* submenu) {
                 model->position = 0;
                 model->window_position = 0;
             }
+            model->transition = 0;
         },
         true);
 }

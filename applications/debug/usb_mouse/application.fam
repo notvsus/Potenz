@@ -1,7 +1,7 @@
 App(
     appid="usb_mouse",
     name="USB Mouse",
-    apptype=FlipperAppType.DEBUG,
+    apptype=FlipperAppType.EXTERNAL,
     entry_point="usb_mouse_app",
     requires=["gui"],
     stack_size=1 * 1024,

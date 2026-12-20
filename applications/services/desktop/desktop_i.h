@@ -20,6 +20,7 @@
 
 #include <loader/loader.h>
 #include <notification/notification_app.h>
+#include <power/power_service/power.h>
 
 #define STATUS_BAR_Y_SHIFT 13
 
@@ -68,6 +69,8 @@ struct Desktop {
     Loader* loader;
     Storage* storage;
     NotificationApp* notification;
+    Power* power;
+    uint8_t power_update_countdown;
 
     FuriPubSub* status_pubsub;
     FuriPubSub* input_events_pubsub;

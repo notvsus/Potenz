@@ -1,7 +1,7 @@
 App(
     appid="infrared_test",
     name="Infrared Test",
-    apptype=FlipperAppType.DEBUG,
+    apptype=FlipperAppType.EXTERNAL,
     entry_point="infrared_test_app",
     fap_category="Debug",
     targets=["f7"],

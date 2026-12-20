@@ -275,10 +275,12 @@ void furi_hal_bt_stop_advertising(void) {
 
 void furi_hal_bt_update_battery_level(uint8_t battery_level) {
     ble_svc_battery_state_update(&battery_level, NULL);
+    gap_update_battery_level(battery_level);
 }
 
 void furi_hal_bt_update_power_state(bool charging) {
     ble_svc_battery_state_update(NULL, &charging);
+    gap_update_power_state(charging);
 }
 
 void furi_hal_bt_get_key_storage_buff(uint8_t** key_buff_addr, uint16_t* key_buff_size) {

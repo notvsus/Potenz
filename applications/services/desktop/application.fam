@@ -9,6 +9,7 @@ App(
         "dolphin",
         "storage",
         "input",
+        "power",
     ],
     provides=["desktop_settings"],
     conflicts=["updater"],

@@ -60,6 +60,11 @@ void animation_manager_free(AnimationManager* animation_manager);
  */
 View* animation_manager_get_animation_view(AnimationManager* animation_manager);
 
+void animation_manager_set_battery_state(
+    AnimationManager* animation_manager,
+    uint8_t battery_pct,
+    bool charging);
+
 /**
  * Set context for all callbacks for Animation Manager
  *

@@ -6,7 +6,9 @@
 #include <furi.h>
 #include <gui/canvas.h>
 #include <gui/elements.h>
+#include <gui/potenz_ui.h>
 #include <gui/view.h>
+#include <locale/locale.h>
 #include <gui/icon_i.h>
 #include <input/input.h>
 #include <stdint.h>
@@ -24,11 +26,16 @@ typedef struct {
     uint8_t active_shift;
     uint32_t active_ended_at;
     Icon* freeze_frame;
+    uint8_t ui_frame;
+    uint8_t battery_pct;
+    bool battery_initialized;
+    bool charging;
 } BubbleAnimationViewModel;
 
 struct BubbleAnimationView {
     View* view;
     FuriTimer* timer;
+    FuriTimer* ui_timer;
     BubbleAnimationInteractCallback interact_callback;
     void* interact_callback_context;
 };
@@ -53,6 +60,61 @@ static uint8_t bubble_animation_get_frame_index(BubbleAnimationViewModel* model)
     return animation->frame_order[icon_index];
 }
 
+static void bubble_animation_draw_dashboard(Canvas* canvas, BubbleAnimationViewModel* model) {
+    DateTime datetime;
+    furi_hal_rtc_get_datetime(&datetime);
+    uint8_t hour = datetime.hour;
+    const bool format_12h = locale_get_time_format() == LocaleTimeFormat12h;
+    const char* suffix = "";
+    if(format_12h) {
+        suffix = hour >= 12 ? "PM" : "AM";
+        hour %= 12;
+        if(hour == 0) hour = 12;
+    }
+
+    char text[24];
+    canvas_clear(canvas);
+    canvas_set_color(canvas, ColorBlack);
+    canvas_set_font(canvas, FontPrimary);
+    canvas_draw_str(canvas, 4, 23, "POTENZ");
+    potenz_ui_draw_activity_dots(canvas, 49, 19, model->ui_frame);
+
+    snprintf(
+        text, sizeof(text), format_12h ? "%u:%02u%s" : "%02u:%02u", hour, datetime.minute, suffix);
+    canvas_draw_str_aligned(canvas, 124, 23, AlignRight, AlignBottom, text);
+
+    canvas_draw_line(canvas, 4, 27, 123, 27);
+    const int32_t sweep = (model->ui_frame * 3) % 116;
+    canvas_draw_box(canvas, 5 + sweep, 26, 8, 1);
+
+    potenz_ui_draw_mark(canvas, 4, 32, model->ui_frame);
+    canvas_set_font(canvas, FontPrimary);
+    canvas_draw_str(canvas, 38, 39, model->charging ? "CHARGING" : "READY");
+
+    static const char* months[] = {
+        "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"};
+    canvas_set_font(canvas, FontSecondary);
+    if(datetime.month >= 1 && datetime.month <= 12) {
+        snprintf(
+            text,
+            sizeof(text),
+            "%02u %s %04u",
+            datetime.day,
+            months[datetime.month - 1],
+            datetime.year);
+        canvas_draw_str(canvas, 38, 48, text);
+    }
+
+    potenz_ui_draw_battery(
+        canvas, 38, 53, 54, model->battery_pct, model->charging, model->ui_frame);
+    if(model->battery_initialized) {
+        snprintf(text, sizeof(text), "%u%%%s", model->battery_pct, model->charging ? "+" : "");
+    } else {
+        snprintf(text, sizeof(text), "--%%");
+    }
+    canvas_draw_str_aligned(canvas, 124, 60, AlignRight, AlignBottom, text);
+}
+
 static void bubble_animation_draw_callback(Canvas* canvas, void* model_) {
     furi_assert(model_);
     furi_assert(canvas);
@@ -67,17 +129,23 @@ static void bubble_animation_draw_callback(Canvas* canvas, void* model_) {
     }
 
     if(!animation) {
+        bubble_animation_draw_dashboard(canvas, model);
         return;
     }
 
     furi_assert(model->current_frame < 255);
 
-    uint8_t index = bubble_animation_get_frame_index(model);
-    uint8_t width = icon_get_width(&animation->icon_animation);
-    uint8_t height = icon_get_height(&animation->icon_animation);
-    uint8_t y_offset = canvas_height(canvas) - height;
-    canvas_draw_bitmap(
-        canvas, 0, y_offset, width, height, animation->icon_animation.frames[index]);
+    if(model->current_frame < animation->passive_frames) {
+        bubble_animation_draw_dashboard(canvas, model);
+    } else {
+        /* Interaction still plays the user's original dolphin animation. */
+        uint8_t index = bubble_animation_get_frame_index(model);
+        uint8_t width = icon_get_width(&animation->icon_animation);
+        uint8_t height = icon_get_height(&animation->icon_animation);
+        uint8_t y_offset = canvas_height(canvas) - height;
+        canvas_draw_bitmap(
+            canvas, 0, y_offset, width, height, animation->icon_animation.frames[index]);
+    }
 
     const FrameBubble* bubble = model->current_bubble;
     if(bubble) {
@@ -250,6 +318,14 @@ static void bubble_animation_timer_callback(void* context) {
     }
 }
 
+static void bubble_animation_ui_timer_callback(void* context) {
+    furi_assert(context);
+    BubbleAnimationView* view = context;
+    BubbleAnimationViewModel* model = view_get_model(view->view);
+    model->ui_frame++;
+    view_commit_model(view->view, true);
+}
+
 /* always freeze first passive frame, because
  * animation is always activated at unfreezing and played
  * passive frame first, and 2 frames after - active
@@ -293,6 +369,7 @@ static void bubble_animation_enter(void* context) {
 
     BubbleAnimationViewModel* model = view_get_model(view->view);
     uint8_t frame_rate = 0;
+    const bool dashboard_active = model->freeze_frame == NULL;
     if(model->current != NULL) {
         frame_rate = model->current->icon_animation.frame_rate;
     }
@@ -301,12 +378,16 @@ static void bubble_animation_enter(void* context) {
     if(frame_rate) {
         furi_timer_start(view->timer, 1000 / frame_rate);
     }
+    if(dashboard_active) {
+        furi_timer_start(view->ui_timer, furi_ms_to_ticks(POTENZ_UI_FRAME_MS));
+    }
 }
 
 static void bubble_animation_exit(void* context) {
     furi_assert(context);
     BubbleAnimationView* view = context;
     furi_timer_stop(view->timer);
+    furi_timer_stop(view->ui_timer);
 }
 
 BubbleAnimationView* bubble_animation_view_alloc(void) {
@@ -314,6 +395,8 @@ BubbleAnimationView* bubble_animation_view_alloc(void) {
     view->view = view_alloc();
     view->interact_callback = NULL;
     view->timer = furi_timer_alloc(bubble_animation_timer_callback, FuriTimerTypePeriodic, view);
+    view->ui_timer =
+        furi_timer_alloc(bubble_animation_ui_timer_callback, FuriTimerTypePeriodic, view);
 
     view_allocate_model(view->view, ViewModelTypeLocking, sizeof(BubbleAnimationViewModel));
     view_set_context(view->view, view);
@@ -332,6 +415,8 @@ void bubble_animation_view_free(BubbleAnimationView* view) {
     view_set_input_callback(view->view, NULL);
     view_set_context(view->view, NULL);
 
+    furi_timer_free(view->timer);
+    furi_timer_free(view->ui_timer);
     view_free(view->view);
     view->view = NULL;
     free(view);
@@ -387,6 +472,7 @@ void bubble_animation_freeze(BubbleAnimationView* view) {
     model->current = NULL;
     view_commit_model(view->view, false);
     furi_timer_stop(view->timer);
+    furi_timer_stop(view->ui_timer);
 }
 
 void bubble_animation_unfreeze(BubbleAnimationView* view) {
@@ -401,6 +487,7 @@ void bubble_animation_unfreeze(BubbleAnimationView* view) {
     view_commit_model(view->view, true);
 
     furi_timer_start(view->timer, 1000 / frame_rate);
+    furi_timer_start(view->ui_timer, furi_ms_to_ticks(POTENZ_UI_FRAME_MS));
     bubble_animation_activate(view, false);
 }
 
@@ -408,4 +495,24 @@ View* bubble_animation_get_view(BubbleAnimationView* view) {
     furi_assert(view);
 
     return view->view;
+}
+
+void bubble_animation_view_set_battery_state(
+    BubbleAnimationView* view,
+    uint8_t battery_pct,
+    bool charging) {
+    furi_assert(view);
+    if(battery_pct > 100) battery_pct = 100;
+    bool changed = false;
+    with_view_model(
+        view->view,
+        BubbleAnimationViewModel * model,
+        {
+            changed = !model->battery_initialized || model->battery_pct != battery_pct ||
+                      model->charging != charging;
+            model->battery_pct = battery_pct;
+            model->charging = charging;
+            model->battery_initialized = true;
+        },
+        changed);
 }

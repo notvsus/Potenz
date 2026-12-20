@@ -178,6 +178,16 @@ static void desktop_tick_event_callback(void* context) {
     furi_assert(context);
     Desktop* app = context;
     scene_manager_handle_tick_event(app->scene_manager);
+
+    /* PowerInfo performs blocking service/I2C work: keep it off the GUI thread. */
+    if(app->power_update_countdown == 0) {
+        PowerInfo info;
+        power_get_info(app->power, &info);
+        animation_manager_set_battery_state(app->animation_manager, info.charge, info.is_charging);
+        app->power_update_countdown = 4; // 500 ms dispatcher ticks -> refresh every 2.5 s
+    } else {
+        app->power_update_countdown--;
+    }
 }
 
 static void desktop_input_event_callback(const void* value, void* context) {
@@ -381,6 +391,7 @@ static Desktop* desktop_alloc(void) {
 
     desktop->storage = furi_record_open(RECORD_STORAGE);
     desktop->notification = furi_record_open(RECORD_NOTIFICATION);
+    desktop->power = furi_record_open(RECORD_POWER);
     desktop->input_events_pubsub = furi_record_open(RECORD_INPUT_EVENTS);
 
     desktop->auto_lock_timer =

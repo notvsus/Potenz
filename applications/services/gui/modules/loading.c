@@ -2,6 +2,7 @@
 
 #include <gui/icon_animation.h>
 #include <gui/elements.h>
+#include <gui/potenz_ui.h>
 #include <gui/canvas.h>
 #include <gui/view.h>
 #include <input/input.h>
@@ -12,10 +13,10 @@
 
 struct Loading {
     View* view;
+    FuriTimer* animation_timer;
 };
 
 typedef struct {
-    IconAnimation* icon;
     FuriString* text;
     bool progress_shown;
     float progress;
@@ -37,11 +38,17 @@ typedef struct {
 #define LOADING_LABEL_BAR_SHIFT   ((LOADING_BAR_GAP + LOADING_BAR_HEIGHT) / 2)
 #define LOADING_LABEL_BAR_Y       (LOADING_LABEL_HALF_HEIGHT + LOADING_BAR_GAP)
 
+static void loading_draw_indicator(Canvas* canvas, uint8_t x, uint8_t y) {
+    const uint8_t frame = potenz_ui_frame();
+    canvas_draw_circle(canvas, x + 12, y + 12, 11);
+    potenz_ui_draw_spinner(canvas, x + 12, y + 12, frame);
+    canvas_draw_disc(canvas, x + 12, y + 12, 2);
+}
+
 static void loading_draw_label(Canvas* canvas, LoadingModel* model) {
     const uint8_t center_x = (LOADING_LABEL_LEFT + canvas_width(canvas)) / 2;
     const uint8_t icon_y = canvas_height(canvas) / 2 - LOADING_ICON_SIZE / 2;
-    canvas_draw_icon(canvas, LOADING_LABEL_ICON_X, icon_y, &A_Loading_24);
-    canvas_draw_icon_animation(canvas, LOADING_LABEL_ICON_X, icon_y, model->icon);
+    loading_draw_indicator(canvas, LOADING_LABEL_ICON_X, icon_y);
 
     const uint8_t text_y =
         canvas_height(canvas) / 2 - (model->progress_shown ? LOADING_LABEL_BAR_SHIFT : 0);
@@ -75,9 +82,7 @@ static void loading_draw_callback(Canvas* canvas, void* _model) {
     const uint8_t block = model->progress_shown ? LOADING_BAR_BLOCK : LOADING_ICON_SIZE;
     const uint8_t y = canvas_height(canvas) / 2 - block / 2;
 
-    canvas_draw_icon(canvas, x, y, &A_Loading_24);
-
-    canvas_draw_icon_animation(canvas, x, y, model->icon);
+    loading_draw_indicator(canvas, x, y);
 
     if(model->progress_shown) {
         elements_progress_bar(
@@ -95,25 +100,21 @@ static bool loading_input_callback(InputEvent* event, void* context) {
     return true;
 }
 
+static void loading_animation_timer_callback(void* context) {
+    Loading* instance = context;
+    with_view_model(instance->view, LoadingModel * model, { UNUSED(model); }, true);
+}
+
 static void loading_enter_callback(void* context) {
     furi_assert(context);
     Loading* instance = context;
-    LoadingModel* model = view_get_model(instance->view);
-    /* using Loading View in conjunction with several
-     * Stack View obligates to reassign
-     * Update callback, as it can be rewritten
-     */
-    view_tie_icon_animation(instance->view, model->icon);
-    icon_animation_start(model->icon);
-    view_commit_model(instance->view, false);
+    furi_timer_start(instance->animation_timer, furi_ms_to_ticks(POTENZ_UI_FRAME_MS));
 }
 
 static void loading_exit_callback(void* context) {
     furi_assert(context);
     Loading* instance = context;
-    LoadingModel* model = view_get_model(instance->view);
-    icon_animation_stop(model->icon);
-    view_commit_model(instance->view, false);
+    furi_timer_stop(instance->animation_timer);
 }
 
 Loading* loading_alloc(void) {
@@ -121,11 +122,9 @@ Loading* loading_alloc(void) {
     instance->view = view_alloc();
     view_allocate_model(instance->view, ViewModelTypeLocking, sizeof(LoadingModel));
     LoadingModel* model = view_get_model(instance->view);
-    model->icon = icon_animation_alloc(&A_Loading_24);
     model->text = furi_string_alloc();
     model->progress_shown = false;
     model->progress = 0.0f;
-    view_tie_icon_animation(instance->view, model->icon);
     view_commit_model(instance->view, false);
 
     view_set_context(instance->view, instance);
@@ -133,6 +132,8 @@ Loading* loading_alloc(void) {
     view_set_input_callback(instance->view, loading_input_callback);
     view_set_enter_callback(instance->view, loading_enter_callback);
     view_set_exit_callback(instance->view, loading_exit_callback);
+    instance->animation_timer =
+        furi_timer_alloc(loading_animation_timer_callback, FuriTimerTypePeriodic, instance);
 
     return instance;
 }
@@ -140,8 +141,8 @@ Loading* loading_alloc(void) {
 void loading_free(Loading* instance) {
     furi_check(instance);
 
+    furi_timer_free(instance->animation_timer);
     LoadingModel* model = view_get_model(instance->view);
-    icon_animation_free(model->icon);
     furi_string_free(model->text);
     view_commit_model(instance->view, false);
 

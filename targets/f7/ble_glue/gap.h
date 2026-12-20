@@ -102,6 +102,10 @@ void gap_start_advertising(void);
 
 void gap_stop_advertising(void);
 
+/* Update the Potenz battery fields in scan responses from the BT service thread. */
+void gap_update_battery_level(uint8_t battery_level);
+void gap_update_power_state(bool charging);
+
 GapState gap_get_state(void);
 
 void gap_thread_stop(void);

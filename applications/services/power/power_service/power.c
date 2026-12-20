@@ -144,6 +144,10 @@ static void power_draw_battery_callback(Canvas* canvas, void* context) {
         }
 
         if(power->state == PowerStateCharging) {
+            /* One restrained charging heartbeat, refreshed by the existing power tick. */
+            if(((furi_get_tick() / furi_ms_to_ticks(1000)) & 1) == 0) {
+                canvas_draw_disc(canvas, 23, 2, 1);
+            }
             canvas_set_bitmap_mode(canvas, 1);
             // TODO: replace -1 magic for uint8_t with re-framing
             if(power->displayBatteryPercentage == DISPLAY_BATTERY_PERCENT) {
@@ -609,7 +613,7 @@ static void power_tick_callback(void* context) {
     // charge supress arm/disarm
     power_charge_supress(power);
     // Update battery view port
-    if(need_refresh) {
+    if(need_refresh || power->state == PowerStateCharging) {
         view_port_update(power->battery_view_port);
     }
     // Check OTG status, disable in case of a fault
