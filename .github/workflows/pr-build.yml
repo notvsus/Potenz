@@ -363,6 +363,7 @@ jobs:
           sparse-checkout: |
             .github/scripts
             scripts/potenz_telemetry.py
+            targets/f7/ble_glue/gap.c
 
       - name: Run unit tests
         run: python3 -m unittest discover -s .github/scripts -v
